@@ -55,6 +55,11 @@ SPEED="${RDME_SPEED:-250}"
 
 play_wav() {
   local wav="$1"
+  # rdme-audio plays the WAV through a warm Windows player on WSLg.
+  # A new Pulse/espeak stream every line stutters after a couple of lines.
+  if command -v rdme-audio >/dev/null 2>&1 && rdme-audio "$wav"; then
+    return 0
+  fi
   if command -v paplay >/dev/null 2>&1; then
     paplay "$wav"
   elif command -v pw-play >/dev/null 2>&1; then
@@ -66,8 +71,8 @@ play_wav() {
   fi
 }
 
-# WAV + play is more stable across Pulse/PipeWire/WSL than espeak opening
-# the device directly on every paragraph.
+# Write a WAV, then play that file. espeak opening the device itself gets
+# slow and choppy after a few paragraphs on WSLg.
 if [[ "$ESPEAK_BIN" != *".exe" ]] && "$ESPEAK_BIN" -s "$SPEED" -f "$TXT" -w "$WAV" 2>/dev/null; then
   if play_wav "$WAV"; then
     exit 0

@@ -7,9 +7,8 @@
 - You may need the help of a human to respond to prompts to login.
 - Use sinfo to find open queues.
 - Machines and queues can often be quirky and do things in bespoke ways.
-- Use of job watchers should not poll more than once a minute on remote machines.
+- Use of job watchers should not poll more than once a minute on remote machines. If a job has been queued or running for more than 30 minutes, do not poll more than once every 30 minutes.
 - Docker builds may be started on this machine or mel5
-- Rostam is available for use again
 
 ## Einstein Toolkit jobs
 - Use https://github.com/einsteintoolkit/brain to understand the Einstein Toolkit.
@@ -66,7 +65,7 @@
   `<simdir>/SIMFACTORY/run/`, which is what later restarts of that simulation use. Before
   trusting a run, check which version it actually executed:
   `grep map-by <simdir>/output-NNNN/SIMFACTORY/RunScript`.
-- Verified per-machine details for melete05 and rostam are below.
+- Verified per-machine details for melete05, rostam, and stampede3 are below.
 
 ## Checking whether a job actually worked
 
@@ -335,6 +334,141 @@ Pushing to Bitbucket from here: apply patches to a clone on rostam and push from
 then `git fetch rostam:<path> master` back to the workstation to realign hashes. The
 workstation has no Bitbucket key, and its stored app password is dead -- Atlassian retired
 app passwords, so an HTTPS push returns HTTP 410.
+
+## stampede3
+
+TACC. `ssh stampede3` logs in as `tg457049` on
+`login1.stampede3.tacc.utexas.edu`. The Host block has ControlMaster. It is
+not tagged `# job runner`, and it has no `# work dir` line. `$HOME` is too
+small for a Cactus tree. For this account the source tree is
+`/work2/00044/tg457049/stampede3` (Cactus at `.../Cactus`) and simulations go
+in `/scratch/00044/tg457049/simulations`. The matching SimFactory paths are
+`sourcebasedir = /work2/00044/@USER@/stampede3` and
+`basedir = /scratch/00044/@USER@/simulations`.
+
+Charge `TG-PHY250251`. Pass `--allocation=TG-PHY250251` on every `sim submit`
+and `sim create-submit`. `stampede3.ini` and `etc/defs.local.ini`
+(`[default]` and `[stampede3]`) name `TG-PHY260143` instead. On 2026-10-28
+that account had about 75 SUs left, and `TG-PHY250251` had about 131443,
+expiring 2027-03-31. The `stampede3-skx` entry does not inherit the
+defs.local value, so omitting `--allocation` charges the wrong account.
+
+The queue these runs used is `skx`. The machine entry describes the nodes as
+Intel Xeon Platinum 8160, `ppn = 48`, `memory = 196608` (192 GB),
+`num-threads = 2`, `min-ppn = 48`, `maxwalltime = 48:00:00`. The jobs ran
+with `num-smt = 1`. The comment about 96 logical cores is Stampede2
+hyperthreading and does not apply. `--procs` counts cores: `num-threads = 2`
+and `--procs = 288` is 144 ranks on 6 nodes, 24 per node. The same thread
+count with `--procs = 144` is 3 nodes. Carpet's "Total required memory" is
+the whole grid. A reduced grid that asked for 169 GB failed in CarpetLib on
+one node and left the other ranks running until the job was cancelled. Add
+nodes when that total exceeds 192 GB.
+
+`stampede3-skx` sets `aliaspattern = ^$` on purpose, so a login hostname
+never selects it and an SPR entry can match instead. Pass
+`--machine=stampede3-skx`. The 2026-10-14 login banner said OPA-400 firmware,
+the SPR fabric, had been rolled back after hangs and port failures. The
+Deborah runs stayed on `skx`, and `~/repos/deborah` has no launcher for the
+other partitions. `sinfo -s` on 2026-12-17 showed `skx-dev` as the default
+(72 nodes, 2:00:00), then `skx` (1160, unlimited in `sinfo`), `icx` (224),
+`spr` (616), `nvdimm` (3), `h100` (24), `pvc` (18), `amd-rtx` (4), and
+`rtx-small` (16). A raw `sbatch` with no partition lands on `skx-dev`. The
+machine entry's `queue = skx` avoids that. Account QOS can still cap a job
+whose partition limit is unlimited. `h100` had no idle nodes at that check.
+
+The two machine entries launch different stacks. Match the entry to the binary.
+
+- `stampede3` is
+  `/work2/00044/tg457049/stampede3/Cactus/repos/simfactory2/mdb/machines/stampede3.ini`.
+  It is a local container entry, not an upstream machine file. Envsetup is
+  `module purge` and `module load tacc-apptainer`. The run uses
+  `singularity exec docker://stevenrbrandt/cactus:latest` and
+  `srun --mpi=pmi2`, with `num-threads = 1` and allocation `TG-PHY260143`.
+  If `pmi2` is missing, `srun` starts one independent rank-0 process per task
+  and does not say so. `--cleanenv` drops the PMI handshake, and every task
+  then looks like rank 0. The script refuses to start when `pmi2` is absent
+  and does not pass `--cleanenv`. That envsetup removes the Intel runtime.
+  The Intel `exe/cactus_sim` then exits 127 because `libifcoremt.so.5` is
+  missing. `ldd` on the login node can still succeed when `intel/24.0` is
+  already loaded in that shell.
+- `stampede3-skx` is the native Intel entry. Patched sources are the flat
+  files in `~/repos/deborah/mdb/` (`stampede3-skx.ini`, `.cfg`, `.run`,
+  `.sub`). On the cluster they are installed under both `simfactory/mdb` and
+  `repos/simfactory2/mdb`. Envsetup unloads `boost`, `petsc`, `gsl`,
+  `phdf5`, `papi`, `impi`, and `intel` when those variables are set, then
+  loads `intel/24.0`, `impi/21.11`, `gsl/2.8`, `phdf5/1.14.4`,
+  `boost/1.85.0`, `papi/7.1.0`, and `petsc/3.21`. The runscript unloads
+  `mvapich` and `mvapich-plus`, loads `impi/21.11` again, and starts
+  `ibrun -n @NUM_PROCS@` with `IBRUN_TASKS_PER_NODE=@NODE_PROCS@`,
+  `OMP_PLACES=cores`, and `OMP_PROC_BIND=close`. Use this entry for the Intel
+  executable. A newer native copy in the `imex` tree (optionlist
+  `stampede3-skx-2026-10-22`, phdf5 1.14.6, tested 2026-10-22) was not
+  installed on this Cactus tree. `stampede3-skx-hfi.run` is a diagnostic
+  wrapper hard-coded for one simulation. It is not the launcher.
+
+`exe/cactus_sim` (config `sim`, built 2026-07-14) links Intel MPI 2021.11,
+phdf5 1.14.6, Intel 2024.0, and GCC 13.2. Start it with `ibrun` after those
+Intel modules. Do not use the container runscript for it, and do not build a
+container MPICH configuration (`MPI_DIR = /opt/mpi/mpich`) with
+`stampede3-skx.cfg`. The envsetup text names `phdf5/1.14.4`. On the `ibrun`
+runs, the runscript's second `module load impi/21.11` left `phdf5/1.14.6`
+loaded, which matches this binary. Read `module list` in the job output.
+
+`OMP_STACKSIZE=8192` in `stampede3-skx.run` is 8 MB. That is small for Carpet
+and often segfaults on the first deep OpenMP region. One production binary
+ran a full day with that setting, so a missing segfault does not mean the
+stack is large enough. Raise it when a stack overflow would look like a hang.
+
+`--machine` selects the envsetup that `sim run` sources and the machine name
+in the submit line. It does not replace a stored run or submit script; the
+copy rules above still apply. On this tree config `sim` froze a third
+launcher on 2026-07-14: `time srun -n @NUM_PROCS@`, `OMP_STACKSIZE=8192`, and
+no `module load`. A bare `srun` of this Intel MPI binary can hang in
+`MPI_Init` or in a later collective. `stampede3-skx.sub` requests
+`-N @NODES@ -n @NUM_PROCS@` and does not reserve the extra cores of a hybrid
+rank. The submit script stored in `configs/sim`, which is the one those SKX
+jobs ran, requests `--exclusive --mem=0`,
+`--ntasks-per-node=@NODE_PROCS@`, and `--cpus-per-task=@NUM_THREADS@`. Copy
+the `ibrun` runscript onto `configs/<cfg>/RunScript` and keep that exclusive
+submit script. Check `output-NNNN/SIMFACTORY/RunScript` for `ibrun` before
+trusting the launch. `sim create` can warn that the process count is not a
+multiple of `ppn-used` and still submit a full exclusive node.
+
+`stampede3-skx.cfg` compiles with `icx`, `icpx`, and `ifort`,
+`-xSKYLAKE-AVX512`, `-std=gnu++17`, and `-qopenmp`. Optimisation is `-O2`.
+The file says `-O3` crashes the compiler in CarpetX. BLAS, LAPACK, and FFTW
+are MKL. `HDF5_DIR = ${TACC_PHDF5_DIR}` and `MPI_DIR = ${MPI_ROOT}`.
+`VERSION = stampede3-2024-11-03`. `makejobs = 4`. Compile inside the `skx`
+queue.
+
+This build rejects a parameter assigned twice, including twice with the same
+value. `Simfactory Done at date` is the wrapper. The runscript's own `Done.`
+is a separate line after `Stopping:`. A login banner such as
+`/work2 is mounted not "FULL" nor "IDLE"!` is not a Slurm state. A watcher
+that treats the whole SSH stream as the queue will misread it.
+`Cactus::terminate = "time"` ignores `max_runtime`, so a segment that should
+end itself needs `"any"`. Current WatchDog accepts `check_every` and rejects
+`alive_file` at startup. A job can stay `R` for hours with stdout frozen and
+no backtrace: one segment went silent for 8 hours inside AHFinderDirect and
+was killed by the walltime. That fits a collective that never returns,
+including an Omni-Path fault that does not drain the node. Set
+`WatchDog::check_every` to a few hours when a stall should abort with a
+backtrace instead.
+
+Fast-forwarding `repos/simfactory2` to `origin/master` does not add
+`stampede3-skx`. After that update, Intel runs still pass
+`--machine=stampede3-skx` and use the files in `~/repos/deborah/mdb/`.
+
+```bash
+ssh stampede3
+C=/work2/00044/tg457049/stampede3/Cactus
+cd $C
+cp simfactory/mdb/runscripts/stampede3-skx.run configs/sim/RunScript
+./simfactory/bin/sim create-submit <name> \
+  --parfile=<par> --configuration=sim --machine=stampede3-skx \
+  --allocation=TG-PHY250251 --walltime=<hh:mm:ss> \
+  --procs=<cores> --num-threads=2 --num-smt=1
+```
 
 ## Sizing Cactus jobs
 

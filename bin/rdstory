@@ -24,6 +24,7 @@ my @words = ();
 my $firstword = "";
 my $firstword2 = "";
 my $wpos = -1;
+my @tosay = ();
 my $file = undef; #$ARGV[0];
 my $linenum = undef; $ARGV[1];
 if($#ARGV==1) {
@@ -81,40 +82,41 @@ while($num < $max_num) {
     addword($&);
   }
   if($num >= $linenum) {
-    $line =~ /(["'])(.*)\1/;
-    my $f1 = new FileHandle;
-    open($f1,">last_line.txt") or die;
     if($line =~ /^\s*<(chapter|end|scene)/) {
+      flush_speech();
       print "\nLast line $num\n";
       print "Next $&: $'\n";
+      open(my $f1, ">last_line.txt") or die $!;
       print $f1 sprintf("%s %d\n",$file,$num+1);
       close($f1);
       last;
-    } else {
-      print $f1 sprintf("%s %d\n",$file,$num);
-      close($f1);
     }
-    #$line =~ s/<[^>]*>//g;
-    my $li = new FileHandle;
+    # Queue the line. One player speaks the whole stretch on one stream.
     my $per = sprintf "%.2f", 100*$num/$max_num;
-    print "(",$num,", ",$per,"%)","=" x 50,"\n";
-    my @repeats = keys %shown;
-    if($#repeats >= 0) {
-      my $rp = new FileHandle;
-      open($rp,">repeated.txt") or die;
-      print $rp join("\n",@repeats),"\n";
-      close($rp);
-    }
-    # Make things readable
-    $line =~ s/—/--/g;
-    $line =~ s/’/'/g;
-    $line =~ s/…/.../g;
-    $line =~ s/\\+'//g;
-    open($li,"|rdme") or die;
-    print $li $line;
-    close($li);
-    #sleep(1);
+    my $rep = join(",", keys %shown);
+    my $say = $line;
+    $say =~ s/\s+\z//;
+    $say =~ s/[\t\n\r]/ /g;
+    $say =~ s/—/--/g;
+    $say =~ s/’/'/g;
+    $say =~ s/…/.../g;
+    $say =~ s/\\+'//g;
+    push @tosay, join("\t", $num, $per, $rep, $say);
   }
+}
+flush_speech();
+
+# Speak every queued line on one stream. last_line.txt is updated as each
+# line starts, so stopping mid-read resumes at that line.
+sub flush_speech
+{
+  return unless @tosay;
+  open(my $fh, "|-", "rdme-audio", "--lines", $file) or die "rdme-audio: $!";
+  for my $rec (@tosay) {
+    print $fh $rec, "\n";
+  }
+  close($fh) or die "rdme-audio failed: $?";
+  @tosay = ();
 }
 
 sub addword
